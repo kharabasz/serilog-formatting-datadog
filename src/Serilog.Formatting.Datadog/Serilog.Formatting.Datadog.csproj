@@ -10,7 +10,7 @@
     <RootNamespace>Serilog.Formatting.Datadog</RootNamespace>
 
     <PackageId>Serilog.Formatting.Datadog</PackageId>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Authors>kharabasz</Authors>
     <Description>Write Serilog and Microsoft.Extensions.Logging events to stdout as JSON that Datadog maps with no log pipeline: message, status, error and trace correlation work on ECS FireLens, the Datadog Lambda extension, the Datadog Agent and any stdout log collector.</Description>
     <PackageTags>serilog;datadog;logging;json;formatter;lambda;ecs;firelens</PackageTags>

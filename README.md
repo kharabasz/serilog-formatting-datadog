@@ -77,13 +77,13 @@ Log.Logger = new LoggerConfiguration()
 ## Output
 
 ```json
-{"timestamp":"2026-12-11T09:10:11.8354932Z","level":"error","message":"Order lookup failed for 42","logger":{"name":"Orders.Api"},"error":{"kind":"System.InvalidOperationException","message":"order 42 is locked","stack":"System.InvalidOperationException: order 42 is locked\n   at ..."},"dd":{"trace_id":"6b1bbe2b000000000f4410f351bb47ab","span_id":"14502602683163577773"},"OrderId":42}
+{"timestamp":"2026-12-11T09:10:11.8354932Z","status":"error","message":"Order lookup failed for 42","logger":{"name":"Orders.Api"},"error":{"kind":"System.InvalidOperationException","message":"order 42 is locked","stack":"System.InvalidOperationException: order 42 is locked\n   at ..."},"dd":{"trace_id":"6b1bbe2b000000000f4410f351bb47ab","span_id":"14502602683163577773"},"OrderId":42}
 ```
 
 | Key | Content | Datadog uses it as |
 |---|---|---|
 | `timestamp` | UTC, ISO 8601 | log date |
-| `level` | `trace`, `debug`, `info`, `warning`, `error`, `critical` | status |
+| `status` | `trace`, `debug`, `info`, `warn`, `error`, `critical` | status, the field to query and alert on (`status:error`) |
 | `message` | rendered message, strings unquoted | message |
 | `logger.name` | `SourceContext` (the `ILogger<T>` category) | standard attribute |
 | `error.stack` | `Exception.ToString()` | standard attribute, Error Tracking |
@@ -91,7 +91,7 @@ Log.Logger = new LoggerConfiguration()
 | `dd.trace_id`, `dd.span_id` | from the Datadog tracer's log injection | trace link |
 | everything else | your properties and scopes, at the top level | facets |
 
-Serilog's `Fatal` becomes `critical`, and `Verbose` becomes `trace`, which Datadog shows as debug.
+The key is `status`, Datadog's own name for it, so the attribute you see on a log matches the one you search on. Serilog's `Fatal` becomes `critical`, `Warning` becomes `warn`, the value Datadog stores for warnings, and `Verbose` becomes `trace`, which Datadog shows as debug.
 
 A `Warning` with an exception gets `error.stack` but no `error.kind` or `error.message`. The Datadog Lambda pipeline marks any log with `error.kind` or `error.message` as an error. Leaving them off keeps warnings as warnings on Lambda too.
 
@@ -130,7 +130,7 @@ builder.Logging.AddDatadogJsonConsole(o =>
 
 Container runtimes split long stdout lines. Docker's log drivers and containerd both cut lines at 16 KB. If the collector doesn't join the pieces back together, each piece reaches Datadog as its own log, and none of them is valid JSON. Through FireLens, a 20 KB event arrived as 3 records and a 100 KB event as 13. Log services cap events too. CloudWatch Logs, which Lambda writes to, takes at most 256 KB.
 
-`MaxLineBytes` caps each line. A line over the cap still comes out as one JSON object. `timestamp`, `level`, `logger`, `dd` and `error.kind` stay intact. `message` and `error.stack` get cut and end in `...[truncated]`, `error.message` is cut to 512 bytes, and properties are kept in order while they fit. The line also gets `"truncated":true`, `original_bytes` and, if any properties were left out, `dropped_properties` with their count.
+`MaxLineBytes` caps each line. A line over the cap still comes out as one JSON object. `timestamp`, `status`, `logger`, `dd` and `error.kind` stay intact. `message` and `error.stack` get cut and end in `...[truncated]`, `error.message` is cut to 512 bytes, and properties are kept in order while they fit. The line also gets `"truncated":true`, `original_bytes` and, if any properties were left out, `dropped_properties` with their count.
 
 If you don't set it, the cap turns on only where the package can tell what the limit is:
 

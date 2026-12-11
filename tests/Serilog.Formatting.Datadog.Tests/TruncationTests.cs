@@ -54,7 +54,7 @@ public class TruncationTests
         log.Dispose();
 
         var e = Parse(lines.Single(), 16_000);
-        Assert.Equal("info", e.GetProperty("level").GetString());
+        Assert.Equal("info", e.GetProperty("status").GetString());
         Assert.Equal("App.Svc", e.GetProperty("logger").GetProperty("name").GetString());
         Assert.Equal("123", e.GetProperty("dd").GetProperty("trace_id").GetString());
         Assert.Equal("456", e.GetProperty("dd").GetProperty("span_id").GetString());
@@ -75,7 +75,7 @@ public class TruncationTests
         log.Dispose();
 
         var e = Parse(lines.Single(), 16_000);
-        Assert.Equal("error", e.GetProperty("level").GetString());
+        Assert.Equal("error", e.GetProperty("status").GetString());
         Assert.Equal("Batch 7 failed", e.GetProperty("message").GetString());
         var error = e.GetProperty("error");
         Assert.Equal("System.AggregateException", error.GetProperty("kind").GetString());
@@ -172,6 +172,6 @@ public class TruncationTests
 
         var e = JsonDocument.Parse(lines.Single()).RootElement;
         Assert.True(e.GetProperty("truncated").GetBoolean());
-        Assert.Equal("error", e.GetProperty("level").GetString());
+        Assert.Equal("error", e.GetProperty("status").GetString());
     }
 }

@@ -86,7 +86,7 @@ public sealed class DatadogJsonFormatter : ITextFormatter
             logEvent.Timestamp.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture), output);
         Mark(spans, line, SpanKind.Fixed, start);
 
-        start = json.Name("level");
+        start = json.Name("status");
         output.Write('"');
         output.Write(ToStatus(logEvent.Level));
         output.Write('"');
@@ -322,7 +322,7 @@ public sealed class DatadogJsonFormatter : ITextFormatter
         LogEventLevel.Verbose => "trace",
         LogEventLevel.Debug => "debug",
         LogEventLevel.Information => "info",
-        LogEventLevel.Warning => "warning",
+        LogEventLevel.Warning => "warn",
         LogEventLevel.Error => "error",
         LogEventLevel.Fatal => "critical",
         _ => "info",
