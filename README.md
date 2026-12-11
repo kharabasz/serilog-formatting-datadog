@@ -2,7 +2,7 @@
 
 Write .NET logs to stdout as one JSON object per line, in the shape Datadog already understands. No log pipeline, remapper or `source:csharp` tag is needed. The message, status, exception and trace link all land where Datadog looks for them.
 
-It works with anything that ships stdout to Datadog: the Datadog Lambda extension, ECS FireLens (aws-for-fluent-bit), the Datadog Agent on Kubernetes or a VM, and plain Docker log drivers.
+It works with anything that ships stdout to Datadog: the Datadog Agent on Kubernetes, a VM or Docker, Fluent Bit or Fluentd, ECS FireLens and the Datadog Lambda extension. There's nothing to configure per host.
 
 ## Why
 
@@ -14,7 +14,7 @@ Datadog maps a JSON log's message and status from a short list of lowercase keys
 | Serilog `CompactJsonFormatter` (`@mt`, `@l`) | empty message, every log `info` |
 | Serilog `JsonFormatter` (`RenderedMessage`, `Level`) | empty message, every log `info` |
 
-Datadog's built-in C# pipeline fixes these, but only for logs tagged `source:csharp`. Logs from Lambda arrive as `source:lambda`, and logs from FireLens usually arrive as `source:ecs` or with no source at all, so the pipeline never runs. This package writes keys that Datadog's default JSON preprocessing reads directly, so the source tag doesn't matter.
+Datadog's built-in C# pipeline fixes these, but only for logs tagged `source:csharp`, and most collectors tag something else. Without a `source` on the container, the Agent falls back to its service tag or its short image name, FireLens usually sends `source:ecs` or nothing, and the Lambda extension sends `source:lambda`. This package writes keys that Datadog's default JSON preprocessing reads directly, so the source tag doesn't matter.
 
 ## Install
 
@@ -26,7 +26,7 @@ It targets .NET 8 and .NET 10.
 
 ## Use
 
-### ASP.NET Core, worker services, Lambda with ASP.NET Core hosting
+### ASP.NET Core and worker services
 
 Swap one line. If you used `AddJsonConsole()`, replace it:
 
@@ -37,9 +37,17 @@ builder.Logging.AddDatadogJsonConsole();
 
 It removes the default console provider so you don't get each line twice, and adds a Serilog provider in its place. Keep logging through `ILogger<T>`. Your `Logging:LogLevel` settings in `appsettings.json` keep working, because filtering stays in `Microsoft.Extensions.Logging`.
 
-### Lambda without a host
+### Without a host
 
-Create the factory once per process, outside the handler:
+Console apps, jobs and function handlers can build a factory directly:
+
+```csharp
+using var logs = DatadogLogging.CreateLoggerFactory();
+var log = logs.CreateLogger("Importer");
+log.LogInformation("Imported {Count} rows", 42);
+```
+
+In a handler that runs many times per process, such as a Lambda function, keep the factory in a static field so it's built once:
 
 ```csharp
 public class Function
@@ -114,36 +122,58 @@ builder.Logging.AddDatadogJsonConsole(o =>
 | `IncludeMessageTemplate` | `false` | adds `message_template` with the raw template |
 | `QuoteStringsInMessage` | `false` | renders `"bob"` instead of `bob` in `message`, Serilog's default |
 | `UseActivityTraceIds` | `false` | derives `dd.trace_id` from `Activity.Current` when the tracer injected nothing |
-| `MaxLineBytes` | detected from the host | caps each line in UTF-8 bytes; `0` turns the cap off |
+| `MaxLineBytes` | off, except on ECS and Lambda | caps each line in UTF-8 bytes; `0` turns the cap off |
 | `Output` | raw stdout | any `TextWriter`, for tests |
 | `ConfigureLogger` | none | extra enrichers, filters or sinks |
 
 ## Long lines
 
-Docker's log drivers split any line over 16 KB into pieces. On ECS with FireLens, a 20 KB event reached the intake as 3 records and a 100 KB event as 13, and none of them parsed as JSON. CloudWatch Logs, and so Lambda, caps an event at 256 KB.
+Container runtimes split long stdout lines. Docker's log drivers and containerd both cut lines at 16 KB. If the collector doesn't join the pieces back together, each piece reaches Datadog as its own log, and none of them is valid JSON. Through FireLens, a 20 KB event arrived as 3 records and a 100 KB event as 13. Log services cap events too. CloudWatch Logs, which Lambda writes to, takes at most 256 KB.
 
-So the formatter caps line size by host. It uses 16,000 bytes when `ECS_CONTAINER_METADATA_URI_V4` or `ECS_CONTAINER_METADATA_URI` is set, 256,000 bytes when `AWS_LAMBDA_FUNCTION_NAME` is set, and no cap anywhere else. A line over the cap still comes out as one JSON object. `timestamp`, `level`, `logger`, `dd` and `error.kind` stay intact. `message` and `error.stack` get cut and end in `...[truncated]`, `error.message` is cut to 512 bytes, and properties are kept in order while they fit. The line also gets `"truncated":true`, `original_bytes` and, if any properties were left out, `dropped_properties` with their count.
+`MaxLineBytes` caps each line. A line over the cap still comes out as one JSON object. `timestamp`, `level`, `logger`, `dd` and `error.kind` stay intact. `message` and `error.stack` get cut and end in `...[truncated]`, `error.message` is cut to 512 bytes, and properties are kept in order while they fit. The line also gets `"truncated":true`, `original_bytes` and, if any properties were left out, `dropped_properties` with their count.
 
-On Kubernetes, or anywhere else with a different limit, set `MaxLineBytes` yourself.
+If you don't set it, the cap turns on only where the package can tell what the limit is:
 
-## Lambda notes
+| Detected by | Cap |
+|---|---|
+| `ECS_CONTAINER_METADATA_URI_V4` or `ECS_CONTAINER_METADATA_URI` | 16,000 bytes |
+| `AWS_LAMBDA_FUNCTION_NAME` | 256,000 bytes |
+| anything else | none |
 
-The .NET Lambda runtime rewrites everything written through `Console.Out`. With the Text log format it prefixes each line with the timestamp, request ID and level. With the JSON log format it wraps the whole line as an escaped string inside its own `message`, which turns structured JSON back into a string. This package writes to the raw stdout stream instead, so every line reaches the Datadog extension as the JSON object you logged, in both formats. Writes are synchronous and flushed per line, so nothing is lost when Lambda freezes the process between invocations. Each line goes out as a single write under the same lock `Console.Out` uses, so lines never interleave with `Console.WriteLine` output from other threads.
+If your logs go through a collector that doesn't rejoin split lines, set `MaxLineBytes = 16_000`.
+
+## Hosts
+
+### Datadog Agent on Kubernetes, VMs or Docker
+
+The Agent tails stdout or a log file and sends each JSON line as it is. Turn on log collection for the container, and run the Datadog tracer with `DD_LOGS_INJECTION=true` to get trace links. The Agent tags service and env from its own config or container labels, which is why the formatter drops the tracer's `dd_service`, `dd_env` and `dd_version`.
+
+### ECS with FireLens
+
+FireLens runs Fluent Bit next to your container and forwards stdout. The 16,000-byte cap turns on by itself here, so long events still arrive as one record.
+
+### AWS Lambda
+
+The .NET Lambda runtime rewrites everything written through `Console.Out`. With the Text log format it prefixes each line with the timestamp, request ID and level. With the JSON log format it wraps the whole line as an escaped string inside its own `message`, which turns structured JSON back into a string. This package writes to the raw stdout stream instead, so every line reaches the Datadog extension as the JSON object you logged, in both formats.
 
 Because it skips the runtime's writer, Lambda's own log-level filter (`AWS_LAMBDA_LOG_LEVEL`) doesn't apply to these lines. Set levels in `Logging:LogLevel` or with `minimumLevel` instead.
+
+### Everywhere
+
+Writes are synchronous and flushed per line, so nothing sits in a buffer when a process is frozen or killed. Each line goes out as a single write under the same lock `Console.Out` uses, so lines never interleave with `Console.WriteLine` output from other threads.
 
 ## What was checked
 
 - 35 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions (including ones whose `Message` or `ToString()` throws), reserved names, trace IDs, `ILogger` scopes and event IDs, `Logging:LogLevel` filtering, concurrent writes and line truncation.
-- Console apps on .NET 8, 9 and 10, and Native AOT builds for macOS and for Lambda's `provided.al2023`.
-- Lambda in `public.ecr.aws/lambda/dotnet:8` as a plain handler and with `AddAWSLambdaHosting`, and as Native AOT on `provided.al2023`, with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON, including 1,000 concurrent logger and `Console.WriteLine` writes (`samples/LambdaFunction`).
+- Console apps on .NET 8, 9 and 10, and Native AOT builds for macOS and Linux.
 - 20,000 events written through a pipe while another thread wrote to `Console.Out`. No line was broken.
 - An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`, through `ILogger` and through Serilog.AspNetCore. All startup, request and shutdown logs were valid JSON, with no plain-text duplicates (`samples/WebApi`).
 - The same app with `Datadog.Trace.Bundle` 3.60 attached and `DD_LOGS_INJECTION=true`. The tracer's 128-bit trace IDs came through as `dd.trace_id` (`tests/container/Dockerfile.tracer`).
+- Lambda in `public.ecr.aws/lambda/dotnet:8` as a plain handler and with `AddAWSLambdaHosting`, and as Native AOT on `provided.al2023`, with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON, including 1,000 concurrent logger and `Console.WriteLine` writes (`samples/LambdaFunction`).
 - The Docker `fluentd` log driver into `aws-for-fluent-bit` 3.5.12 and Datadog's fake intake, set up as FireLens sends logs. With the ECS cap on, 20 KB and 100 KB events each arrived as one valid JSON record.
 - About 450,000 events a second through a pipe on an M-series Mac, about 2.5 KB allocated per event.
 
-Datadog's processing itself wasn't tested here. The mapping relies on Datadog's documented default JSON preprocessing. If someone has changed your org's preprocessing settings, check them first.
+The Agent on Kubernetes wasn't run end to end, and neither was Datadog's processing itself. The mapping relies on Datadog's documented default JSON preprocessing. If someone has changed your org's preprocessing settings, check them first.
 
 ## License
 
