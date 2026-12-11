@@ -45,7 +45,7 @@ public class FormatterTests
     [InlineData(LogEventLevel.Verbose, "trace")]
     [InlineData(LogEventLevel.Debug, "debug")]
     [InlineData(LogEventLevel.Information, "info")]
-    [InlineData(LogEventLevel.Warning, "warning")]
+    [InlineData(LogEventLevel.Warning, "warn")]
     [InlineData(LogEventLevel.Error, "error")]
     [InlineData(LogEventLevel.Fatal, "critical")]
     public void Maps_every_level_to_a_Datadog_status(LogEventLevel level, string status)
@@ -90,7 +90,7 @@ public class FormatterTests
         log.Warning(new TimeoutException("slow"), "Retrying");
 
         var e = Single(lines);
-        Assert.Equal("warning", e.GetProperty("status").GetString());
+        Assert.Equal("warn", e.GetProperty("status").GetString());
         var error = e.GetProperty("error");
         Assert.False(error.TryGetProperty("kind", out _));
         Assert.False(error.TryGetProperty("message", out _));
@@ -232,7 +232,7 @@ public class FormatterTests
         log.Warning("Template {X}", 1);
 
         var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
-        Assert.Equal("warning", e.GetProperty("status").GetString());
+        Assert.Equal("warn", e.GetProperty("status").GetString());
         Assert.Equal("Template {X}", e.GetProperty("message").GetString());
         Assert.Contains("broken", e.GetProperty("formatter_error").GetString());
     }

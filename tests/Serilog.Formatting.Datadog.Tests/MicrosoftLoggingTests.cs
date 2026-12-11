@@ -94,7 +94,7 @@ public class MicrosoftLoggingTests
         factory.CreateLogger("Handler").LogWarning("Low {Disk}", "C:");
 
         var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
-        Assert.Equal("warning", e.GetProperty("status").GetString());
+        Assert.Equal("warn", e.GetProperty("status").GetString());
         Assert.Equal("Low C:", e.GetProperty("message").GetString());
         Assert.Equal("Handler", e.GetProperty("logger").GetProperty("name").GetString());
     }

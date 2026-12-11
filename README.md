@@ -83,7 +83,7 @@ Log.Logger = new LoggerConfiguration()
 | Key | Content | Datadog uses it as |
 |---|---|---|
 | `timestamp` | UTC, ISO 8601 | log date |
-| `status` | `trace`, `debug`, `info`, `warning`, `error`, `critical` | status, the field to query and alert on (`status:error`) |
+| `status` | `trace`, `debug`, `info`, `warn`, `error`, `critical` | status, the field to query and alert on (`status:error`) |
 | `message` | rendered message, strings unquoted | message |
 | `logger.name` | `SourceContext` (the `ILogger<T>` category) | standard attribute |
 | `error.stack` | `Exception.ToString()` | standard attribute, Error Tracking |
@@ -91,7 +91,7 @@ Log.Logger = new LoggerConfiguration()
 | `dd.trace_id`, `dd.span_id` | from the Datadog tracer's log injection | trace link |
 | everything else | your properties and scopes, at the top level | facets |
 
-The key is `status`, Datadog's own name for it, so the attribute you see on a log matches the one you search on. Serilog's `Fatal` becomes `critical`, `Warning` becomes `warning`, which Datadog shows as warn, and `Verbose` becomes `trace`, which Datadog shows as debug.
+The key is `status`, Datadog's own name for it, so the attribute you see on a log matches the one you search on. Serilog's `Fatal` becomes `critical`, `Warning` becomes `warn`, the value Datadog stores for warnings, and `Verbose` becomes `trace`, which Datadog shows as debug.
 
 A `Warning` with an exception gets `error.stack` but no `error.kind` or `error.message`. The Datadog Lambda pipeline marks any log with `error.kind` or `error.message` as an error. Leaving them off keeps warnings as warnings on Lambda too.
 

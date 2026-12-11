@@ -322,7 +322,7 @@ public sealed class DatadogJsonFormatter : ITextFormatter
         LogEventLevel.Verbose => "trace",
         LogEventLevel.Debug => "debug",
         LogEventLevel.Information => "info",
-        LogEventLevel.Warning => "warning",
+        LogEventLevel.Warning => "warn",
         LogEventLevel.Error => "error",
         LogEventLevel.Fatal => "critical",
         _ => "info",
