@@ -193,6 +193,71 @@ public class FormatterTests
     }
 
     [Fact]
+    public void Aligned_strings_are_padded_without_quotes()
+    {
+        var (lines, log) = Capture();
+        log.Information("[{R,7}] [{L,-6}] [{Long,2}]", "right", "left", "toolong");
+
+        Assert.Equal("[  right] [left  ] [toolong]", Single(lines).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void Exceptions_that_misbehave_never_lose_the_event()
+    {
+        var (lines, log) = Capture();
+        log.Error(new NullMessageException(), "null message");
+        log.Error(new ThrowingToStringException(), "throwing ToString");
+        log.Fatal(new ThrowingMessageException(), "throwing Message");
+
+        Assert.Equal(3, lines.Count);
+        var events = lines.Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        Assert.Equal("", events[0].GetProperty("error").GetProperty("message").GetString());
+        Assert.StartsWith(typeof(ThrowingToStringException).FullName + ": tts", events[1].GetProperty("error").GetProperty("stack").GetString());
+        Assert.Equal("<Message threw InvalidOperationException>", events[2].GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal("critical", events[2].GetProperty("level").GetString());
+    }
+
+    [Fact]
+    public void A_formatter_failure_still_writes_a_minimal_line()
+    {
+        var writer = new LineWriter();
+        using var log = new LoggerConfiguration()
+            .WriteTo.Sink(new DatadogStdoutSink(new ThrowingFormatter(), writer))
+            .CreateLogger();
+        log.Warning("Template {X}", 1);
+
+        var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
+        Assert.Equal("warning", e.GetProperty("level").GetString());
+        Assert.Equal("Template {X}", e.GetProperty("message").GetString());
+        Assert.Contains("broken", e.GetProperty("formatter_error").GetString());
+    }
+
+    private sealed class NullMessageException : Exception
+    {
+        public override string Message => null!;
+    }
+
+    private sealed class ThrowingToStringException : Exception
+    {
+        public ThrowingToStringException() : base("tts") { }
+        public override string ToString() => throw new InvalidOperationException("ToString blew up");
+    }
+
+    private sealed class ThrowingMessageException : Exception
+    {
+        public override string Message => throw new InvalidOperationException("Message blew up");
+    }
+
+    private sealed class ThrowingFormatter : ITextFormatter
+    {
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            output.Write("{\"partial\":");
+            throw new InvalidOperationException("broken");
+        }
+    }
+
+    [Fact]
     public void Concurrent_writes_never_interleave()
     {
         var (lines, log) = Capture();
