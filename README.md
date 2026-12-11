@@ -114,21 +114,34 @@ builder.Logging.AddDatadogJsonConsole(o =>
 | `IncludeMessageTemplate` | `false` | adds `message_template` with the raw template |
 | `QuoteStringsInMessage` | `false` | renders `"bob"` instead of `bob` in `message`, Serilog's default |
 | `UseActivityTraceIds` | `false` | derives `dd.trace_id` from `Activity.Current` when the tracer injected nothing |
+| `MaxLineBytes` | detected from the host | caps each line in UTF-8 bytes; `0` turns the cap off |
 | `Output` | raw stdout | any `TextWriter`, for tests |
 | `ConfigureLogger` | none | extra enrichers, filters or sinks |
 
+## Long lines
+
+Docker's log drivers split any line over 16 KB into pieces. On ECS with FireLens, a 20 KB event reached the intake as 3 records and a 100 KB event as 13, and none of them parsed as JSON. CloudWatch Logs, and so Lambda, caps an event at 256 KB.
+
+So the formatter caps line size by host. It uses 16,000 bytes when `ECS_CONTAINER_METADATA_URI_V4` or `ECS_CONTAINER_METADATA_URI` is set, 256,000 bytes when `AWS_LAMBDA_FUNCTION_NAME` is set, and no cap anywhere else. A line over the cap still comes out as one JSON object. `timestamp`, `level`, `logger`, `dd` and `error.kind` stay intact. `message` and `error.stack` get cut and end in `...[truncated]`, `error.message` is cut to 512 bytes, and properties are kept in order while they fit. The line also gets `"truncated":true`, `original_bytes` and, if any properties were left out, `dropped_properties` with their count.
+
+On Kubernetes, or anywhere else with a different limit, set `MaxLineBytes` yourself.
+
 ## Lambda notes
 
-The .NET Lambda runtime rewrites everything written through `Console.Out`. With the Text log format it prefixes each line with the timestamp, request ID and level. With the JSON log format it wraps the whole line as an escaped string inside its own `message`, which turns structured JSON back into a string. This package writes to the raw stdout stream instead, so every line reaches the Datadog extension as the JSON object you logged, in both formats. Writes are synchronous and flushed per line, so nothing is lost when Lambda freezes the process between invocations.
+The .NET Lambda runtime rewrites everything written through `Console.Out`. With the Text log format it prefixes each line with the timestamp, request ID and level. With the JSON log format it wraps the whole line as an escaped string inside its own `message`, which turns structured JSON back into a string. This package writes to the raw stdout stream instead, so every line reaches the Datadog extension as the JSON object you logged, in both formats. Writes are synchronous and flushed per line, so nothing is lost when Lambda freezes the process between invocations. Each line goes out as a single write under the same lock `Console.Out` uses, so lines never interleave with `Console.WriteLine` output from other threads.
 
 Because it skips the runtime's writer, Lambda's own log-level filter (`AWS_LAMBDA_LOG_LEVEL`) doesn't apply to these lines. Set levels in `Logging:LogLevel` or with `minimumLevel` instead.
 
 ## What was checked
 
-- 24 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions, reserved names, trace IDs, `ILogger` scopes and event IDs, `Logging:LogLevel` filtering and concurrent writes.
-- A Lambda handler in `public.ecr.aws/lambda/dotnet:8` with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON (`samples/LambdaFunction`).
-- An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`. All startup and request logs were valid JSON, with no plain-text duplicates (`samples/WebApi`).
+- 35 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions (including ones whose `Message` or `ToString()` throws), reserved names, trace IDs, `ILogger` scopes and event IDs, `Logging:LogLevel` filtering, concurrent writes and line truncation.
+- Console apps on .NET 8, 9 and 10, and Native AOT builds for macOS and for Lambda's `provided.al2023`.
+- Lambda in `public.ecr.aws/lambda/dotnet:8` as a plain handler and with `AddAWSLambdaHosting`, and as Native AOT on `provided.al2023`, with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON, including 1,000 concurrent logger and `Console.WriteLine` writes (`samples/LambdaFunction`).
+- 20,000 events written through a pipe while another thread wrote to `Console.Out`. No line was broken.
+- An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`, through `ILogger` and through Serilog.AspNetCore. All startup, request and shutdown logs were valid JSON, with no plain-text duplicates (`samples/WebApi`).
 - The same app with `Datadog.Trace.Bundle` 3.60 attached and `DD_LOGS_INJECTION=true`. The tracer's 128-bit trace IDs came through as `dd.trace_id` (`tests/container/Dockerfile.tracer`).
+- The Docker `fluentd` log driver into `aws-for-fluent-bit` 3.5.12 and Datadog's fake intake, set up as FireLens sends logs. With the ECS cap on, 20 KB and 100 KB events each arrived as one valid JSON record.
+- About 450,000 events a second through a pipe on an M-series Mac, about 2.5 KB allocated per event.
 
 Datadog's processing itself wasn't tested here. The mapping relies on Datadog's documented default JSON preprocessing. If someone has changed your org's preprocessing settings, check them first.
 
