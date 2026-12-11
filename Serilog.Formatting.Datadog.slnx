@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/LambdaFunction/LambdaFunction.csproj" />
+    <Project Path="samples/WebApi/WebApi.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Serilog.Formatting.Datadog/Serilog.Formatting.Datadog.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Serilog.Formatting.Datadog.Tests/Serilog.Formatting.Datadog.Tests.csproj" />
+  </Folder>
+</Solution>

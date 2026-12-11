@@ -1,0 +1,21 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY src/ src/
+COPY samples/WebApi/ samples/WebApi/
+RUN dotnet add samples/WebApi package Datadog.Trace.Bundle --version 3.60.0
+RUN dotnet publish samples/WebApi -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /app .
+ENV CORECLR_ENABLE_PROFILING=1 \
+    CORECLR_PROFILER={846F5F1C-F9AE-4B07-969E-05C26BC060D8} \
+    CORECLR_PROFILER_PATH=/app/datadog/linux-arm64/Datadog.Trace.ClrProfiler.Native.so \
+    DD_DOTNET_TRACER_HOME=/app/datadog \
+    DD_TRACE_LOG_DIRECTORY=/tmp/dd \
+    DD_LOGS_INJECTION=true \
+    DD_SERVICE=sample-webapi \
+    DD_ENV=local \
+    DD_VERSION=1.0.0 \
+    DD_TRACE_AGENT_URL=http://127.0.0.1:1
+ENTRYPOINT ["dotnet", "WebApi.dll"]
