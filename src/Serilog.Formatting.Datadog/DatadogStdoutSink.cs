@@ -68,7 +68,7 @@ internal sealed class DatadogStdoutSink : ILogEventSink
         output.Write("{\"timestamp\":");
         JsonValueFormatter.WriteQuotedJsonString(
             logEvent.Timestamp.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture), output);
-        output.Write(",\"level\":\"");
+        output.Write(",\"status\":\"");
         output.Write(DatadogJsonFormatter.ToStatus(logEvent.Level));
         output.Write("\",\"message\":");
         JsonValueFormatter.WriteQuotedJsonString(logEvent.MessageTemplate.Text, output);

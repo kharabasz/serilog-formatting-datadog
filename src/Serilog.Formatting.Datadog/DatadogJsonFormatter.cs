@@ -86,7 +86,7 @@ public sealed class DatadogJsonFormatter : ITextFormatter
             logEvent.Timestamp.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture), output);
         Mark(spans, line, SpanKind.Fixed, start);
 
-        start = json.Name("level");
+        start = json.Name("status");
         output.Write('"');
         output.Write(ToStatus(logEvent.Level));
         output.Write('"');

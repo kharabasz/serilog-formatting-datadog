@@ -56,7 +56,7 @@ public class MicrosoftLoggingTests
         }
 
         var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
-        Assert.Equal("error", e.GetProperty("level").GetString());
+        Assert.Equal("error", e.GetProperty("status").GetString());
         Assert.Equal("Order 9 failed for ann", e.GetProperty("message").GetString());
         Assert.Equal(typeof(MicrosoftLoggingTests).FullName, e.GetProperty("logger").GetProperty("name").GetString());
         Assert.Equal(9, e.GetProperty("OrderId").GetInt32());
@@ -94,7 +94,7 @@ public class MicrosoftLoggingTests
         factory.CreateLogger("Handler").LogWarning("Low {Disk}", "C:");
 
         var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
-        Assert.Equal("warning", e.GetProperty("level").GetString());
+        Assert.Equal("warning", e.GetProperty("status").GetString());
         Assert.Equal("Low C:", e.GetProperty("message").GetString());
         Assert.Equal("Handler", e.GetProperty("logger").GetProperty("name").GetString());
     }

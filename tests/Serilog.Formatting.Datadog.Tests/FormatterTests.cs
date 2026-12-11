@@ -32,8 +32,9 @@ public class FormatterTests
         log.Information("Processed {OrderId} for {Customer} in {Elapsed} ms", 42, "acme", 12.5);
 
         var e = Single(lines);
-        Assert.Equal("info", e.GetProperty("level").GetString());
+        Assert.Equal("info", e.GetProperty("status").GetString());
         Assert.Equal("Processed 42 for acme in 12.5 ms", e.GetProperty("message").GetString());
+        Assert.False(e.TryGetProperty("level", out _));
         Assert.Equal(42, e.GetProperty("OrderId").GetInt32());
         Assert.Equal("acme", e.GetProperty("Customer").GetString());
         Assert.True(DateTimeOffset.TryParse(e.GetProperty("timestamp").GetString(), out _));
@@ -50,8 +51,12 @@ public class FormatterTests
     public void Maps_every_level_to_a_Datadog_status(LogEventLevel level, string status)
     {
         var (lines, log) = Capture();
-        log.Write(level, "x");
-        Assert.Equal(status, Single(lines).GetProperty("level").GetString());
+        log.ForContext("level", "app-level").ForContext("status", "app-status").Write(level, "x");
+        var e = Single(lines);
+        Assert.Equal(status, e.GetProperty("status").GetString());
+        Assert.False(e.TryGetProperty("level", out _));
+        Assert.Equal("app-level", e.GetProperty("properties").GetProperty("level").GetString());
+        Assert.Equal("app-status", e.GetProperty("properties").GetProperty("status").GetString());
     }
 
     [Fact]
@@ -85,7 +90,7 @@ public class FormatterTests
         log.Warning(new TimeoutException("slow"), "Retrying");
 
         var e = Single(lines);
-        Assert.Equal("warning", e.GetProperty("level").GetString());
+        Assert.Equal("warning", e.GetProperty("status").GetString());
         var error = e.GetProperty("error");
         Assert.False(error.TryGetProperty("kind", out _));
         Assert.False(error.TryGetProperty("message", out _));
@@ -102,7 +107,7 @@ public class FormatterTests
         var e = Single(lines);
         Assert.False(e.TryGetProperty("service", out _));
         Assert.False(e.TryGetProperty("host", out _));
-        Assert.False(e.TryGetProperty("status", out _));
+        Assert.Equal("info", e.GetProperty("status").GetString());
         Assert.Equal("Hello inner", e.GetProperty("message").GetString());
         var props = e.GetProperty("properties");
         Assert.Equal("evil", props.GetProperty("service").GetString());
@@ -214,7 +219,7 @@ public class FormatterTests
         Assert.Equal("", events[0].GetProperty("error").GetProperty("message").GetString());
         Assert.StartsWith(typeof(ThrowingToStringException).FullName + ": tts", events[1].GetProperty("error").GetProperty("stack").GetString());
         Assert.Equal("<Message threw InvalidOperationException>", events[2].GetProperty("error").GetProperty("message").GetString());
-        Assert.Equal("critical", events[2].GetProperty("level").GetString());
+        Assert.Equal("critical", events[2].GetProperty("status").GetString());
     }
 
     [Fact]
@@ -227,7 +232,7 @@ public class FormatterTests
         log.Warning("Template {X}", 1);
 
         var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
-        Assert.Equal("warning", e.GetProperty("level").GetString());
+        Assert.Equal("warning", e.GetProperty("status").GetString());
         Assert.Equal("Template {X}", e.GetProperty("message").GetString());
         Assert.Contains("broken", e.GetProperty("formatter_error").GetString());
     }
