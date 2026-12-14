@@ -76,6 +76,23 @@ Log.Logger = new LoggerConfiguration()
 
 `DatadogLogging.CreateLogger()` builds the same logger in one call. You can also pass `new DatadogJsonFormatter()` to any Serilog sink that takes an `ITextFormatter`.
 
+### Serilog.AspNetCore
+
+If your app already uses Serilog.AspNetCore, keep it and write to `DatadogConsole()`:
+
+```csharp
+builder.Services.AddSerilog(lc => lc
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .WriteTo.DatadogConsole());
+
+var app = builder.Build();
+app.UseSerilogRequestLogging();
+```
+
+You don't need `AddDatadogJsonConsole()` here. `AddSerilog` replaces the logger factory, so `Logging:LogLevel` in `appsettings.json` stops applying. Set levels on the Serilog configuration, or read them from configuration with Serilog.Settings.Configuration. `UseSerilogRequestLogging` writes one line per request with `RequestPath`, `StatusCode` and `Elapsed`.
+
 ## Output
 
 ```json
@@ -160,6 +177,8 @@ The .NET Lambda runtime rewrites everything written through `Console.Out`. With 
 
 Because it skips the runtime's writer, Lambda's own log-level filter (`AWS_LAMBDA_LOG_LEVEL`) doesn't apply to these lines. Set levels in `Logging:LogLevel` or with `minimumLevel` instead.
 
+Exceptions that get past your code skip the logger. When one escapes the handler, the runtime logs it as plain text. When one crashes a background thread, the .NET runtime prints its own stack trace, and Datadog gets each line of it as a separate `info` record. Catch and log exceptions in the handler. For background threads, log the exception from `AppDomain.CurrentDomain.UnhandledException`, so one JSON record with `error.kind` and `error.stack` goes out before the process ends.
+
 ### Everywhere
 
 Writes are synchronous and flushed per line, so nothing sits in a buffer when a process is frozen or killed. Each line goes out as a single write under the same lock `Console.Out` uses, so lines never interleave with `Console.WriteLine` output from other threads.
@@ -169,13 +188,14 @@ Writes are synchronous and flushed per line, so nothing sits in a buffer when a 
 - 38 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions (including ones whose `Message` or `ToString()` throws), reserved names, trace IDs, `ILogger` scopes (nested, and with names that collide with message arguments) and event IDs, `Logging:LogLevel` filtering, concurrent writes and line truncation.
 - Console apps on .NET 8, 9 and 10, and Native AOT builds for macOS and Linux.
 - 20,000 events written through a pipe while another thread wrote to `Console.Out`. No line was broken.
-- An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`, through `ILogger` and through Serilog.AspNetCore. All startup, request and shutdown logs were valid JSON, with no plain-text duplicates (`samples/WebApi`).
+- An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`, through `ILogger` (`samples/WebApi`) and through Serilog.AspNetCore. All startup, request and shutdown logs were valid JSON, with no plain-text duplicates.
 - The same app with `Datadog.Trace.Bundle` 3.49 and 3.60 attached and `DD_LOGS_INJECTION=true`. The tracer's 128-bit trace IDs came through as `dd.trace_id`, next to Kestrel's `ConnectionId` and `RequestId` scopes (`tests/container/Dockerfile.tracer`).
 - Lambda in `public.ecr.aws/lambda/dotnet:8` as a plain handler and with `AddAWSLambdaHosting`, and as Native AOT on `provided.al2023`, with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON, including 1,000 concurrent logger and `Console.WriteLine` writes (`samples/LambdaFunction`).
 - The Docker `fluentd` log driver into `aws-for-fluent-bit` 3.5.12 and Datadog's fake intake, set up as FireLens sends logs. With the ECS cap on, 20 KB and 100 KB events each arrived as one valid JSON record.
+- .NET 10 apps on AWS logging into a real Datadog org, through ECS FireLens and through the Lambda extension with the `dd-trace-dotnet` layer. The apps were an ASP.NET Core API on `ILogger`, one on Serilog.AspNetCore with request logging, a websocket service, a one-off ECS task and a Lambda behind an ALB. Each level arrived with the expected `status`, except that on Lambda a critical log with an exception shows as `error`, because the Lambda pipeline marks anything with `error.kind` as an error. Exceptions had `error.kind` and `error.stack`, warnings with an exception stayed `warn`, and every record linked to its trace. Kestrel's scopes arrived, and a message argument kept its value over a scope property of the same name.
 - About 450,000 events a second through a pipe on an M-series Mac, about 2.5 KB allocated per event.
 
-The Agent on Kubernetes wasn't run end to end, and neither was Datadog's processing itself. The mapping relies on Datadog's documented default JSON preprocessing. If someone has changed your org's preprocessing settings, check them first.
+The Agent on Kubernetes wasn't run end to end. The mapping relies on Datadog's default JSON preprocessing. If someone has changed your org's preprocessing settings, check them first.
 
 ## License
 
