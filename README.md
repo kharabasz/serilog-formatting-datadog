@@ -37,6 +37,8 @@ builder.Logging.AddDatadogJsonConsole();
 
 It removes the default console provider so you don't get each line twice, and adds a Serilog provider in its place. Keep logging through `ILogger<T>`. Your `Logging:LogLevel` settings in `appsettings.json` keep working, because filtering stays in `Microsoft.Extensions.Logging`.
 
+Scopes from `BeginScope`, including the ones ASP.NET Core and Kestrel open (`ConnectionId`, `RequestId`, `RequestPath`), show up as attributes. When a message argument and a scope property share a name, the message argument wins, so `LogInformation("Socket {ConnectionId} opened", id)` keeps your `id` inside a Kestrel connection scope. The `TraceId`, `SpanId` and `ParentId` that the host adds through `ActivityTrackingOptions` are not written. They hold W3C activity IDs, which don't match the Datadog tracer's trace. Trace links come from `dd.trace_id` instead (see [Trace correlation](#trace-correlation)).
+
 ### Without a host
 
 Console apps, jobs and function handlers can build a factory directly:
@@ -164,11 +166,11 @@ Writes are synchronous and flushed per line, so nothing sits in a buffer when a 
 
 ## What was checked
 
-- 35 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions (including ones whose `Message` or `ToString()` throws), reserved names, trace IDs, `ILogger` scopes and event IDs, `Logging:LogLevel` filtering, concurrent writes and line truncation.
+- 38 unit tests on .NET 8 and .NET 10. They cover the output shape, levels, exceptions (including ones whose `Message` or `ToString()` throws), reserved names, trace IDs, `ILogger` scopes (nested, and with names that collide with message arguments) and event IDs, `Logging:LogLevel` filtering, concurrent writes and line truncation.
 - Console apps on .NET 8, 9 and 10, and Native AOT builds for macOS and Linux.
 - 20,000 events written through a pipe while another thread wrote to `Console.Out`. No line was broken.
 - An ASP.NET Core app in `mcr.microsoft.com/dotnet/aspnet:10.0`, through `ILogger` and through Serilog.AspNetCore. All startup, request and shutdown logs were valid JSON, with no plain-text duplicates (`samples/WebApi`).
-- The same app with `Datadog.Trace.Bundle` 3.60 attached and `DD_LOGS_INJECTION=true`. The tracer's 128-bit trace IDs came through as `dd.trace_id` (`tests/container/Dockerfile.tracer`).
+- The same app with `Datadog.Trace.Bundle` 3.49 and 3.60 attached and `DD_LOGS_INJECTION=true`. The tracer's 128-bit trace IDs came through as `dd.trace_id`, next to Kestrel's `ConnectionId` and `RequestId` scopes (`tests/container/Dockerfile.tracer`).
 - Lambda in `public.ecr.aws/lambda/dotnet:8` as a plain handler and with `AddAWSLambdaHosting`, and as Native AOT on `provided.al2023`, with `AWS_LAMBDA_LOG_FORMAT` set to `Text` and to `JSON`. Every line stayed pure JSON, including 1,000 concurrent logger and `Console.WriteLine` writes (`samples/LambdaFunction`).
 - The Docker `fluentd` log driver into `aws-for-fluent-bit` 3.5.12 and Datadog's fake intake, set up as FireLens sends logs. With the ECS cap on, 20 KB and 100 KB events each arrived as one valid JSON record.
 - About 450,000 events a second through a pipe on an M-series Mac, about 2.5 KB allocated per event.

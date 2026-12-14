@@ -25,7 +25,7 @@ public class MicrosoftLoggingTests
         var (_, host) = BuildHost();
         var providers = host.Services.GetServices<ILoggerProvider>().Select(p => p.GetType().Name).ToList();
         Assert.DoesNotContain("ConsoleLoggerProvider", providers);
-        Assert.Contains("SerilogLoggerProvider", providers);
+        Assert.Contains("DatadogLoggerProvider", providers);
     }
 
     [Fact]
@@ -38,7 +38,7 @@ public class MicrosoftLoggingTests
         builder.Logging.AddDatadogJsonConsole(o => o.Output = second);
         using var host = builder.Build();
 
-        Assert.Single(host.Services.GetServices<ILoggerProvider>(), p => p.GetType().Name == "SerilogLoggerProvider");
+        Assert.Single(host.Services.GetServices<ILoggerProvider>(), p => p.GetType().Name == "DatadogLoggerProvider");
         host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("X").LogWarning("once");
         Assert.Empty(first.Lines);
         Assert.Single(second.Lines);
@@ -64,6 +64,60 @@ public class MicrosoftLoggingTests
         Assert.Equal(7, e.GetProperty("EventId").GetProperty("Id").GetInt32());
         Assert.Equal("System.ArgumentException", e.GetProperty("error").GetProperty("kind").GetString());
         Assert.False(e.TryGetProperty("{OriginalFormat}", out _));
+    }
+
+    [Fact]
+    public void A_message_argument_wins_over_a_scope_property_with_the_same_name()
+    {
+        var (writer, host) = BuildHost();
+        var logger = host.Services.GetRequiredService<ILogger<MicrosoftLoggingTests>>();
+
+        using (logger.BeginScope(new Dictionary<string, object> { ["ConnectionId"] = "from-scope", ["TenantId"] = "t-1" }))
+        {
+            logger.LogInformation("Socket {ConnectionId} opened", "from-message");
+        }
+
+        var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
+        Assert.Equal("Socket from-message opened", e.GetProperty("message").GetString());
+        Assert.Equal("from-message", e.GetProperty("ConnectionId").GetString());
+        Assert.Equal("t-1", e.GetProperty("TenantId").GetString());
+    }
+
+    [Fact]
+    public void Activity_tracking_scope_ids_are_not_written()
+    {
+        var (writer, host) = BuildHost();
+        var logger = host.Services.GetRequiredService<ILogger<MicrosoftLoggingTests>>();
+        using var activity = new System.Diagnostics.Activity("request").Start();
+
+        logger.LogInformation("Handled");
+
+        var e = JsonDocument.Parse(writer.Lines.Single()).RootElement;
+        Assert.False(e.TryGetProperty("TraceId", out _));
+        Assert.False(e.TryGetProperty("SpanId", out _));
+        Assert.False(e.TryGetProperty("ParentId", out _));
+    }
+
+    [Fact]
+    public void Nested_scopes_from_other_loggers_still_reach_events()
+    {
+        var (writer, host) = BuildHost();
+        var factory = host.Services.GetRequiredService<ILoggerFactory>();
+        var outer = factory.CreateLogger("Outer");
+        var inner = factory.CreateLogger("Inner");
+
+        using (outer.BeginScope(new Dictionary<string, object> { ["RequestPath"] = "/orders" }))
+        using (outer.BeginScope("Processing {Batch}", 3))
+        {
+            inner.LogInformation("Inside");
+        }
+        inner.LogInformation("Outside");
+
+        var inside = JsonDocument.Parse(writer.Lines[0]).RootElement;
+        Assert.Equal("/orders", inside.GetProperty("RequestPath").GetString());
+        Assert.Equal(3, inside.GetProperty("Batch").GetInt32());
+        var outside = JsonDocument.Parse(writer.Lines[1]).RootElement;
+        Assert.False(outside.TryGetProperty("RequestPath", out _));
     }
 
     [Fact]
