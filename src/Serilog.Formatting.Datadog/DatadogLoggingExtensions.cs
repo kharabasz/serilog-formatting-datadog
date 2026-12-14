@@ -55,7 +55,18 @@ namespace Microsoft.Extensions.Logging
             public DatadogProviderFactory(DatadogLogOptions options) => _options = options;
 
             public ILoggerProvider Create(IServiceProvider services) =>
-                new SerilogLoggerProvider(DatadogLogging.CreateSerilogLogger(_options, LogEventLevel.Verbose), dispose: true);
+                new DatadogLoggerProvider(new SerilogLoggerProvider(DatadogLogging.CreateSerilogLogger(_options, LogEventLevel.Verbose), dispose: true));
+        }
+
+        private sealed class DatadogLoggerProvider : ILoggerProvider
+        {
+            private readonly SerilogLoggerProvider _inner;
+
+            public DatadogLoggerProvider(SerilogLoggerProvider inner) => _inner = inner;
+
+            public ILogger CreateLogger(string categoryName) => _inner.CreateLogger(categoryName);
+
+            public void Dispose() => _inner.Dispose();
         }
     }
 }
